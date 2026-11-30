@@ -20,9 +20,9 @@ extension VideoEditorWindowController {
         // Record GIF preselects GIF for its window only: changing quality or
         // scale there must not make GIF everyone's default export format.
         var remembered = settings
-        if settings.format == previousFormat { remembered.format = VideoExportSettings.load().format }
-        // Audio is a one-off extraction, never the default for the next video.
-        if remembered.format == .audio { remembered.format = VideoExportSettings.load().format }
+        if settings.format == previousFormat || settings.format == .audio {
+            remembered.format = VideoExportSettings.load().format
+        }
         remembered.save()
         savedURL = nil
     }
