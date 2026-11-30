@@ -3037,6 +3037,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                 let fileURL = URL(fileURLWithPath: path)
                 if MacshotProjectFile.isProjectURL(fileURL) {
                     openProjectFile(url: fileURL)
+                } else if ["mp4", "mov", "m4v"].contains(fileURL.pathExtension.lowercased()) {
+                    // Lets a take inside the app's own container be reopened
+                    // in the video editor even when Finder can't reach it.
+                    openVideoFile(url: fileURL)
                 } else {
                     openImageFile(url: fileURL)
                 }
