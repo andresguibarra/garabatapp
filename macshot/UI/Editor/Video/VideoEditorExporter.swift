@@ -33,7 +33,11 @@ struct VideoExportSettings: Equatable {
         }
         let fps = defaults.integer(forKey: gifFPSKey)
         settings.gifFPS = fps == 0 ? 15 : min(30, max(5, fps))
-        if let raw = defaults.string(forKey: formatKey), let format = Format(rawValue: raw) { settings.format = format }
+        // Audio is a one-off choice for one window, never a remembered default:
+        // a stale "audio" value would make every later video export sound only.
+        if let raw = defaults.string(forKey: formatKey), let format = Format(rawValue: raw), format != .audio {
+            settings.format = format
+        }
         return settings
     }
 
@@ -41,7 +45,7 @@ struct VideoExportSettings: Equatable {
         defaults.set(Double(scale), forKey: Self.scaleKey)
         defaults.set(quality.rawValue, forKey: Self.qualityKey)
         defaults.set(gifFPS, forKey: Self.gifFPSKey)
-        defaults.set(format.rawValue, forKey: Self.formatKey)
+        if format != .audio { defaults.set(format.rawValue, forKey: Self.formatKey) }
     }
 }
 
