@@ -354,13 +354,7 @@ class OverlayView: NSView {
             }
         }
     }
-    var currentColor: NSColor = {
-        if let data = UserDefaults.standard.data(forKey: "lastUsedColor"),
-           let color = try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSColor.self, from: data) {
-            return color
-        }
-        return .systemRed
-    }() {
+    var currentColor: NSColor = OverlayView.savedDrawColor() {
         didSet {
             if let data = try? NSKeyedArchiver.archivedData(withRootObject: currentColor, requiringSecureCoding: true) {
                 UserDefaults.standard.set(data, forKey: "lastUsedColor")
@@ -1237,7 +1231,7 @@ class OverlayView: NSView {
     private var micLevelEngine: AVAudioEngine?
     private var micLevelTimer: Timer?
 
-    private var customColors: [NSColor?] = Array(repeating: nil, count: 7)
+    private var customColors: [NSColor?] = OverlayView.savedCustomColors(count: 7)
     private var selectedColorSlot: Int = 0  // which custom slot is selected for saving colors
     private static var lastUsedOpacity: CGFloat = {
         let saved = UserDefaults.standard.object(forKey: "lastUsedColorOpacity") as? Double
@@ -3513,6 +3507,42 @@ class OverlayView: NSView {
         return String(format: "%02X%02X%02X", r, g, b)
     }
 
+
+    // MARK: - Persisted drawing settings
+
+    static func savedDrawColor() -> NSColor {
+        if let data = UserDefaults.standard.data(forKey: "lastUsedColor"),
+           let color = try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSColor.self, from: data) {
+            return color
+        }
+        return .systemRed
+    }
+
+    private static func savedNumber(_ key: String, default value: CGFloat) -> CGFloat {
+        (UserDefaults.standard.object(forKey: key) as? Double).map { CGFloat($0) } ?? value
+    }
+
+    private static func savedCustomColors(count: Int) -> [NSColor?] {
+        let stored = UserDefaults.standard.stringArray(forKey: "customColors") ?? []
+        return (0..<count).map { i in i < stored.count ? NSColor(presetHex: stored[i]) : nil }
+    }
+
+    /// Overlays are pooled for the app's lifetime, so a view's color, opacity
+    /// and sizes would otherwise stay whatever they were at launch while the
+    /// editor windows save newer choices. Opening the editor from such a stale
+    /// overlay handed the old color over and saved it again, so the color the
+    /// user last picked never survived. Reload them at the start of a session.
+    func reloadPersistedDrawingSettings() {
+        let color = OverlayView.savedDrawColor()
+        if !color.isEqual(currentColor) { currentColor = color }
+        let opacity = OverlayView.savedNumber("lastUsedColorOpacity", default: 1.0)
+        OverlayView.lastUsedOpacity = opacity
+        currentColorOpacity = opacity
+        currentStrokeWidth = OverlayView.savedNumber("currentStrokeWidth", default: 3.0)
+        currentNumberSize = OverlayView.savedNumber("numberStrokeWidth", default: 3.0)
+        currentMarkerSize = OverlayView.savedNumber("markerStrokeWidth", default: 3.0)
+        customColors = OverlayView.savedCustomColors(count: customColors.count)
+    }
 
     // MARK: - Custom Color Persistence
     private func saveCustomColors() {
@@ -11795,6 +11825,7 @@ class OverlayView: NSView {
         hoveredAnnotationClearTimer = nil
         hoveredAnnotation = nil
         colorWheel.dismiss()
+        reloadPersistedDrawingSettings()
         beautifyEnabled = UserDefaults.standard.bool(forKey: "beautifyEnabled")
         beautifyStyleIndex = UserDefaults.standard.integer(forKey: "beautifyStyleIndex")
         beautifyMode =
