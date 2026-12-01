@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the real editor in a private source copy and check Fit to Window:
 # opening, crops of every shape at any zoom, Cmd+1 after zooming, window resize.
-Renders only the probe's own windows to PNGs.
+# Renders only the probe's own windows to PNGs.
 # Runs sandboxed with the shipping entitlements; touches no real preferences,
 # history or captures (separate bundle id and container).
 set -euo pipefail
