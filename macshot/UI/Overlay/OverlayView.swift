@@ -1958,6 +1958,35 @@ class OverlayView: NSView {
         }
     }
 
+    /// Garabatapp: fit to window. Zooms so the canvas (the image, not the
+    /// margin around it) exactly fills the part of the window the toolbars
+    /// leave free, and centers it there. `maxMagnification` caps the zoom
+    /// (opening a capture never enlarges it past 1x).
+    func fitEditorCanvasToWindow(maxMagnification cap: CGFloat? = nil) {
+        guard isInsideScrollView, let sv = enclosingScrollView else { return }
+        sv.layoutSubtreeIfNeeded()
+        let clip = sv.contentView
+        let insets = sv.contentInsets
+        // Screen points the toolbars leave free.
+        let usableW = clip.frame.width - insets.left - insets.right
+        let usableH = clip.frame.height - insets.top - insets.bottom
+        let canvas = selectionRect
+        guard usableW > 0, usableH > 0, canvas.width > 0, canvas.height > 0 else { return }
+        var mag = min(usableW / canvas.width, usableH / canvas.height)
+        if let cap { mag = min(mag, cap) }
+        mag = max(sv.minMagnification, min(sv.maxMagnification, mag))
+        sv.magnification = mag
+        // Put the canvas center on the center of the free area. The clip's
+        // bounds are in document units, so screen offsets divide by `mag`.
+        let centerInClip = clip.convert(NSPoint(x: canvas.midX, y: canvas.midY), from: self)
+        let proposed = NSRect(x: centerInClip.x - (insets.left + usableW / 2) / mag,
+                              y: centerInClip.y - (insets.bottom + usableH / 2) / mag,
+                              width: clip.bounds.width, height: clip.bounds.height)
+        clip.scroll(to: clip.constrainBoundsRect(proposed).origin)
+        sv.reflectScrolledClipView(clip)
+        findTopBar()?.updateZoom(mag)
+    }
+
     /// Editor only: clip annotation content to what export renders, the image
     /// plus image stamps (the canvas grows to fit those when a drag ends).
     private func clipToEditorCanvasContent() {
@@ -5490,13 +5519,9 @@ class OverlayView: NSView {
         // Resize view frame to match new image size (scroll view re-centers automatically)
         if isInsideScrollView {
             layoutEditorDocument(forImageSize: croppedPointSize)
-            enclosingScrollView?.magnification = 1.0
-            // Update top bar size label
-            if let topBar = chromeParentView?.subviews.compactMap({ $0 as? EditorTopBarView }).first
-            {
-                topBar.updateSizeLabel(width: croppedCG.width, height: croppedCG.height)
-                topBar.updateZoom(1.0)
-            }
+            // Garabatapp: the crop is what's being edited now, so fit it to the window.
+            fitEditorCanvasToWindow()
+            findTopBar()?.updateSizeLabel(width: croppedCG.width, height: croppedCG.height)
         } else {
             resetZoom()
         }
@@ -10815,16 +10840,7 @@ class OverlayView: NSView {
                         return
                     }
                     if isCommandCharacter && commandCharacter == "1" {
-                        if let sv = enclosingScrollView, let doc = sv.documentView {
-                            let unscaledW = doc.frame.width / sv.magnification
-                            let unscaledH = doc.frame.height / sv.magnification
-                            guard unscaledW > 0, unscaledH > 0 else { return }
-                            let clipSize = sv.contentView.bounds.size
-                            let fitMag = min(clipSize.width / unscaledW, clipSize.height / unscaledH)
-                            let clamped = max(sv.minMagnification, min(sv.maxMagnification, fitMag))
-                            sv.magnification = clamped
-                            findTopBar()?.updateZoom(clamped)
-                        }
+                        fitEditorCanvasToWindow()
                         return
                     }
                 }

@@ -13,15 +13,18 @@ class CenteringClipView: NSClipView {
 
         // Account for content insets — the visible area for centering purposes
         // is smaller than the clip bounds by the inset amounts.
+        // Insets are screen points; the bounds are document units, which
+        // differ by the magnification once zoomed.
         let insets = enclosingScrollView?.contentInsets ?? NSEdgeInsetsZero
-        let visibleW = rect.width - insets.left - insets.right
-        let visibleH = rect.height - insets.top - insets.bottom
+        let mag = max(0.01, enclosingScrollView?.magnification ?? 1)
+        let visibleW = rect.width - (insets.left + insets.right) / mag
+        let visibleH = rect.height - (insets.top + insets.bottom) / mag
 
         if docFrame.width < visibleW {
-            rect.origin.x = (docFrame.width - visibleW) / 2 - insets.left
+            rect.origin.x = (docFrame.width - visibleW) / 2 - insets.left / mag
         }
         if docFrame.height < visibleH {
-            rect.origin.y = (docFrame.height - visibleH) / 2 - insets.bottom
+            rect.origin.y = (docFrame.height - visibleH) / 2 - insets.bottom / mag
         }
         return rect
     }
