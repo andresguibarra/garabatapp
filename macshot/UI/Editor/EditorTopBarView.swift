@@ -219,15 +219,7 @@ class EditorTopBarView: NSView {
     }
 
     @objc func fitCanvasAction() {
-        guard let sv = overlayView?.enclosingScrollView, let doc = sv.documentView else { return }
-        let docUnscaledW = doc.frame.width / sv.magnification
-        let docUnscaledH = doc.frame.height / sv.magnification
-        guard docUnscaledW > 0, docUnscaledH > 0 else { return }
-        let clipSize = sv.contentView.bounds.size
-        let fitMag = min(clipSize.width / docUnscaledW, clipSize.height / docUnscaledH)
-        let clamped = max(sv.minMagnification, min(sv.maxMagnification, fitMag))
-        sv.magnification = clamped
-        updateZoom(clamped)
+        overlayView?.fitEditorCanvasToWindow()
     }
 
     /// Garabatapp: View › Actual Size.
