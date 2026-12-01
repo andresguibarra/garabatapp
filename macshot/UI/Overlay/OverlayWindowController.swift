@@ -448,6 +448,13 @@ class OverlayWindowController {
         overlayView?.needsDisplay = true
     }
 
+    /// Start a capture session on a pooled controller: pick up the drawing
+    /// color and sizes saved since the last session (an editor window may have
+    /// changed them), instead of reusing the values this view had before.
+    func prepareForSession() {
+        overlayView?.reloadPersistedDrawingSettings()
+    }
+
     /// End the current capture session. The window/view/panel are KEPT ALIVE
     /// and returned to a clean idle state, so the next session can reuse this
     /// same controller (and crucially, the same NSPanel CGSWindow — which is
