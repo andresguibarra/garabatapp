@@ -56,6 +56,10 @@ protocol AnnotationCanvas: AnyObject {
 
     /// Shape an arrow end will attach to if released now (nil = free end).
     var connectorDropTarget: Annotation? { get set }
+    /// Fixed point the end gets if released now (nil = automatic), see `ArrowConnectors.dropPin`.
+    var connectorDropPin: NSPoint? { get set }
+    /// Border band (canvas points) where a dropped end pins instead of staying automatic.
+    var connectorPinBand: CGFloat { get }
 
     // Canvas geometry
     var selectionRect: NSRect { get }

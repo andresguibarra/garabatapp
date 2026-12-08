@@ -765,6 +765,11 @@ class OverlayView: NSView {
     var connectorDropTarget: Annotation? {
         didSet { if connectorDropTarget !== oldValue { needsDisplay = true } }
     }
+    /// Fixed point (`ArrowConnectors.pin`) the end gets if released now on the
+    /// drop target's border; nil = automatic (released well inside the shape).
+    var connectorDropPin: NSPoint? {
+        didSet { if connectorDropPin != oldValue { needsDisplay = true } }
+    }
     /// An arrow endpoint is being dragged: releasing it on a shape attaches it there.
     private var connectorResizeCanAttach = false
     private var cachedOpaqueRect: NSRect?  // cached opaque content bounds of screenshotImage
@@ -11087,6 +11092,7 @@ class OverlayView: NSView {
         if a.textDrawRect != b.textDrawRect { return true }
         if a.loupeSourceRect != b.loupeSourceRect { return true }
         if a.connectedStartID != b.connectedStartID || a.connectedEndID != b.connectedEndID { return true }
+        if a.connectedStartPin != b.connectedStartPin || a.connectedEndPin != b.connectedEndPin { return true }
         if abs(a.loupeMagnification - b.loupeMagnification) > 0.0001 { return true }
         return false
     }
@@ -11957,6 +11963,10 @@ extension OverlayView {
     /// How close (canvas points) the pointer must be to a shape's border to show the "+".
     var connectorHoverThreshold: CGFloat { 10 / max(zoomLevel, 0.1) }
 
+    /// How far in from a shape's edge (canvas points) a dropped arrow end still
+    /// pins to the border; deeper inside it stays automatic.
+    var connectorPinBand: CGFloat { 12 / max(zoomLevel, 0.1) }
+
     /// Snap every attached arrow end to its shape's current geometry.
     func resolveArrowConnectors() {
         var all = annotations
@@ -12015,7 +12025,11 @@ extension OverlayView {
         guard let context = NSGraphicsContext.current else { return }
         let showDot = connectorHover != nil && currentTool == .arrow && currentAnnotation == nil
         let showTarget = connectorDropTarget != nil && (currentAnnotation != nil || isResizingAnnotation)
-        guard showDot || showTarget else { return }
+        let pinnedArrow = selectedAnnotations.count == 1 && !isResizingAnnotation && currentAnnotation == nil
+            ? selectedAnnotation.flatMap { a in
+                a.tool == .arrow && (a.connectedStartPin != nil || a.connectedEndPin != nil) ? a : nil }
+            : nil
+        guard showDot || showTarget || pinnedArrow != nil else { return }
         // Called inside draw() while the canvas transform is still applied.
         context.saveGraphicsState()
         let accent = ToolbarLayout.accentColor
@@ -12038,6 +12052,26 @@ extension OverlayView {
             path.setLineDash([5 / z, 4 / z], count: 2, phase: 0)
             accent.setStroke()
             path.stroke()
+            // The center means "automatic"; the border band pins the end where it's dropped.
+            if let zone = ArrowConnectors.automaticZone(of: target, band: connectorPinBand) {
+                let inner = NSBezierPath(cgPath: zone)
+                accent.withAlphaComponent(connectorDropPin == nil ? 0.28 : 0.1).setFill()
+                inner.fill()
+                inner.lineWidth = 1 / z
+                inner.setLineDash([4 / z, 3 / z], count: 2, phase: 0)
+                accent.withAlphaComponent(0.8).setStroke()
+                inner.stroke()
+            }
+            if let pin = connectorDropPin, let p = ArrowConnectors.pinPoint(on: target, pin: pin) {
+                drawConnectorPin(at: p, zoom: z)
+            }
+        }
+        if let arrow = pinnedArrow {
+            for (id, pin) in [(arrow.connectedStartID, arrow.connectedStartPin), (arrow.connectedEndID, arrow.connectedEndPin)] {
+                guard let id, let pin, let shape = annotations.first(where: { $0.connectorID == id }),
+                      let p = ArrowConnectors.pinPoint(on: shape, pin: pin) else { continue }
+                drawConnectorPin(at: p, zoom: z)
+            }
         }
         if showDot, let hover = connectorHover {
             let p = hover.point
@@ -12056,6 +12090,20 @@ extension OverlayView {
         context.restoreGraphicsState()
     }
 
+    /// A fixed point on a shape's border: white dot in an accent ring.
+    private func drawConnectorPin(at p: NSPoint, zoom z: CGFloat) {
+        let r = 5.5 / z
+        let ring = NSBezierPath(ovalIn: NSRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+        NSColor.white.setFill()
+        ring.fill()
+        ring.lineWidth = 2.5 / z
+        ToolbarLayout.accentColor.setStroke()
+        ring.stroke()
+        let c = 1.8 / z
+        ToolbarLayout.accentColor.setFill()
+        NSBezierPath(ovalIn: NSRect(x: p.x - c, y: p.y - c, width: c * 2, height: c * 2)).fill()
+    }
+
     /// Dragging one end of an arrow frees that end; over a shape it shows where it would attach.
     func updateConnectorEndpointDrag(_ arrow: Annotation, at canvasPoint: NSPoint) {
         let isStart: Bool
@@ -12070,21 +12118,46 @@ extension OverlayView {
         connectorDropTarget = ArrowConnectors.dropTarget(
             in: annotations, at: canvasPoint, margin: 6 / max(zoomLevel, 0.1),
             excluding: Set([other].compactMap { $0 }))
+        connectorDropPin = connectorDropTarget.flatMap {
+            ArrowConnectors.dropPin(on: $0, at: canvasPoint, band: connectorPinBand)
+        }
     }
 
     /// Releasing a dragged arrow end over a shape attaches it there.
     func finishConnectorEndpointDrag() {
+        let pin = connectorDropPin
         defer {
             connectorDropTarget = nil
+            connectorDropPin = nil
             connectorResizeCanAttach = false
         }
         guard let arrow = selectedAnnotation, arrow.tool == .arrow, let target = connectorDropTarget else { return }
         switch annotationResizeHandle {
-        case .bottomLeft: arrow.connectedStartID = target.connectorID
-        case .topRight: arrow.connectedEndID = target.connectorID
+        case .bottomLeft:
+            arrow.connectedStartID = target.connectorID
+            arrow.connectedStartPin = pin
+        case .topRight:
+            arrow.connectedEndID = target.connectorID
+            arrow.connectedEndPin = pin
         default: return
         }
         resolveArrowConnectors()
+    }
+
+    /// "Automatic" in the options row: the selected arrow's pinned ends slide
+    /// around their shapes again (one undo step).
+    func unpinSelectedArrow() {
+        guard let arrow = selectedAnnotation, arrow.tool == .arrow,
+              arrow.connectedStartPin != nil || arrow.connectedEndPin != nil else { return }
+        let snapshot = arrow.clone()
+        arrow.connectedStartPin = nil
+        arrow.connectedEndPin = nil
+        resolveArrowConnectors()
+        undoStack.append(.propertyChange(annotation: arrow, snapshot: snapshot))
+        redoStack.removeAll()
+        cachedCompositedImage = nil
+        toolOptionsRowView?.rebuild(forAnnotation: arrow)
+        needsDisplay = true
     }
 
     /// "Detach" in the options row: free both ends of the selected arrow (one undo step).

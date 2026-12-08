@@ -195,6 +195,12 @@ class ToolOptionsRowView: NSView {
                 curX = addRedactButton(at: curX, title: L("Detach"), action: #selector(detachArrowClicked),
                                        font: NSFont.systemFont(ofSize: 11, weight: .medium),
                                        height: 22, y: (rowHeight - 22) / 2)
+                // Pinned to a fixed point: offer to let it slide around the shape again.
+                if ann.connectedStartPin != nil || ann.connectedEndPin != nil {
+                    curX = addRedactButton(at: curX, title: L("Automatic"), action: #selector(unpinArrowClicked),
+                                           font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                                           height: 22, y: (rowHeight - 22) / 2)
+                }
             }
         }
 
@@ -611,6 +617,10 @@ class ToolOptionsRowView: NSView {
 
     @objc private func detachArrowClicked() {
         overlayView?.detachSelectedArrow()
+    }
+
+    @objc private func unpinArrowClicked() {
+        overlayView?.unpinSelectedArrow()
     }
 
     @objc private func piiSegmentClicked(_ sender: NSSegmentedControl) {

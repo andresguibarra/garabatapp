@@ -213,6 +213,96 @@ final class ArrowConnectorsTests: XCTestCase {
         XCTAssertEqual(link.endPoint.y, 50 + 51 * 150 / 350, accuracy: 0.01)
     }
 
+    // MARK: Fixed points
+
+    /// Box 100x50 at the origin, arrow pinned to its top edge a quarter in from the left.
+    private func pinnedSetup() -> (box: Annotation, link: Annotation) {
+        let box = rect(NSRect(x: 0, y: 0, width: 100, height: 50))
+        let link = arrow(NSPoint(x: 25, y: 51), NSPoint(x: 300, y: 300))
+        link.connectedStartID = box.connectorID
+        link.connectedStartPin = ArrowConnectors.pin(on: box, at: NSPoint(x: 25, y: 50))
+        ArrowConnectors.resolve([box, link])
+        return (box, link)
+    }
+
+    func testPinnedEndLeavesFromItsSpot() {
+        let (box, link) = pinnedSetup()
+        // Just outside the top edge's paint (1 pt), at the pinned spot.
+        XCTAssertEqual(link.startPoint.x, 25, accuracy: 2)
+        XCTAssertGreaterThan(link.startPoint.y, 51)
+        XCTAssertLessThan(link.startPoint.y, 54)
+        XCTAssertFalse(ArrowConnectors.contains(box, point: link.startPoint, margin: 0.9))
+    }
+
+    func testPinnedEndStaysOnItsSpotWhenTheShapeMoves() {
+        let (box, link) = pinnedSetup()
+        let before = link.startPoint
+        // Far left: an automatic end would move round to the right side.
+        box.move(dx: -400, dy: 0)
+        ArrowConnectors.resolve([box, link])
+        XCTAssertEqual(link.startPoint.x, before.x - 400, accuracy: 3)
+        XCTAssertEqual(link.startPoint.y, before.y, accuracy: 2)
+        assertPoint(link.endPoint, 300, 300)
+    }
+
+    func testPinnedEndScalesWithTheShape() {
+        let (box, link) = pinnedSetup()
+        box.endPoint = NSPoint(x: 200, y: 50)
+        ArrowConnectors.resolve([box, link])
+        XCTAssertEqual(link.startPoint.x, 50, accuracy: 3, "a quarter of the new width")
+        XCTAssertGreaterThan(link.startPoint.y, 51)
+    }
+
+    func testPinnedEndTurnsWithTheShape() {
+        let (box, link) = pinnedSetup()
+        box.rotation = .pi / 2
+        link.endPoint = NSPoint(x: -300, y: 0)
+        ArrowConnectors.resolve([box, link])
+        // The top edge is now the left one (x = 25), the spot a quarter of the way along it.
+        XCTAssertLessThan(link.startPoint.x, 24)
+        XCTAssertGreaterThan(link.startPoint.x, 21)
+        XCTAssertEqual(link.startPoint.y, 0, accuracy: 2)
+    }
+
+    func testPinnedEndAimedThroughTheShapeLeavesAlongTheCenterLine() {
+        let (box, link) = pinnedSetup()
+        link.endPoint = NSPoint(x: 25, y: -400)  // below: the arrow can't run through the box
+        ArrowConnectors.resolve([box, link])
+        XCTAssertGreaterThan(link.startPoint.y, 51)
+        XCTAssertLessThan(link.startPoint.x, 50)
+    }
+
+    func testDropOnTheBorderPinsAndInsideIsAutomatic() {
+        let box = rect(NSRect(x: 0, y: 0, width: 100, height: 50))
+        XCTAssertNil(ArrowConnectors.dropPin(on: box, at: NSPoint(x: 50, y: 25), band: 12))
+        XCTAssertNil(ArrowConnectors.dropPin(on: box, at: NSPoint(x: 30, y: 30), band: 12))
+        let pin = try? XCTUnwrap(ArrowConnectors.dropPin(on: box, at: NSPoint(x: 80, y: 46), band: 12))
+        XCTAssertEqual(pin?.y ?? 0, 0.52, accuracy: 0.01, "pinned on the top edge's paint")
+        XCTAssertNotNil(ArrowConnectors.dropPin(on: box, at: NSPoint(x: 103, y: 25), band: 12), "just outside")
+        // A small shape keeps an automatic middle: the band shrinks to 30% of its side.
+        let small = rect(NSRect(x: 0, y: 0, width: 20, height: 20))
+        XCTAssertNil(ArrowConnectors.dropPin(on: small, at: NSPoint(x: 10, y: 10), band: 12))
+    }
+
+    func testChangingTheShapeDropsThePin() {
+        let (_, link) = pinnedSetup()
+        XCTAssertNotNil(link.connectedStartPin)
+        link.connectedStartID = UUID()
+        XCTAssertNil(link.connectedStartPin)
+    }
+
+    func testPinsSurviveCopiesAndSerialization() throws {
+        let (box, link) = pinnedSetup()
+        let pin = link.connectedStartPin
+        let copies = [box.clone(), link.clone()]
+        ArrowConnectors.reassignIdentities(copies)
+        XCTAssertEqual(copies[1].connectedStartID, copies[0].connectorID)
+        XCTAssertEqual(copies[1].connectedStartPin, pin)
+        let data = try XCTUnwrap(AnnotationSerializer.encode([box, link]))
+        let decoded = try XCTUnwrap(AnnotationSerializer.decode(data))
+        XCTAssertEqual(decoded[1].connectedStartPin, pin)
+    }
+
     private func textBox(_ r: NSRect, outline: Bool, background: Bool = false) -> Annotation {
         let t = Annotation(tool: .text, startPoint: r.origin, endPoint: NSPoint(x: r.maxX, y: r.maxY),
                            color: .black, strokeWidth: 2)
