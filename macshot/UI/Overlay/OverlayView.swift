@@ -12054,13 +12054,17 @@ extension OverlayView {
             path.stroke()
             // The center means "automatic"; the border band pins the end where it's dropped.
             if let zone = ArrowConnectors.automaticZone(of: target, band: connectorPinBand) {
-                let inner = NSBezierPath(cgPath: zone)
-                accent.withAlphaComponent(connectorDropPin == nil ? 0.28 : 0.1).setFill()
-                inner.fill()
-                inner.lineWidth = 1 / z
-                inner.setLineDash([4 / z, 3 / z], count: 2, phase: 0)
-                accent.withAlphaComponent(0.8).setStroke()
-                inner.stroke()
+                let cg = context.cgContext
+                cg.saveGState()
+                cg.addPath(zone)
+                cg.setFillColor(accent.withAlphaComponent(connectorDropPin == nil ? 0.28 : 0.1).cgColor)
+                cg.fillPath()
+                cg.addPath(zone)
+                cg.setLineWidth(1 / z)
+                cg.setLineDash(phase: 0, lengths: [4 / z, 3 / z])
+                cg.setStrokeColor(accent.withAlphaComponent(0.8).cgColor)
+                cg.strokePath()
+                cg.restoreGState()
             }
             if let pin = connectorDropPin, let p = ArrowConnectors.pinPoint(on: target, pin: pin) {
                 drawConnectorPin(at: p, zoom: z)
