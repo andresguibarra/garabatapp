@@ -77,8 +77,10 @@ final class ArrowPinsProbe: NSObject, NSApplicationDelegate {
         await pause(0.2)
         check(arrow.connectedStartID == box.connectorID, "start attached to the box again")
         check(arrow.connectedStartPin != nil, "start pinned (pin \(String(describing: arrow.connectedStartPin)))")
-        check(abs(arrow.startPoint.x - 200) < 4 && arrow.startPoint.y > 361 && arrow.startPoint.y < 368,
-              "start leaves the pinned spot on the top edge (\(arrow.startPoint))")
+        let spot = arrow.connectedStartPin.flatMap { ArrowConnectors.pinPoint(on: box, pin: $0) } ?? .zero
+        check(abs(spot.x - 200) < 2 && abs(spot.y - 362) < 1, "pinned where dropped, on the top edge's paint (\(spot))")
+        check(hypot(arrow.startPoint.x - spot.x, arrow.startPoint.y - spot.y) < 6,
+              "start leaves the pinned spot (\(arrow.startPoint) vs \(spot))")
         snap(window, "05-pinned-selected")
 
         // Move the box under the arrow: the start stays on the same spot of the box.
@@ -100,11 +102,14 @@ final class ArrowPinsProbe: NSObject, NSApplicationDelegate {
         await pause(0.3)
         snap(window, "07-selected-pinned-after-move")
         let titles = [L("Automatic"), "Automatic"]
-        guard let button = find(NSButton.self, in: window.contentView!, where: { titles.contains($0.title) }) else {
+        guard let button = find(NSSegmentedControl.self, in: window.contentView!, where: {
+            $0.segmentCount == 1 && titles.contains($0.label(forSegment: 0) ?? "")
+        }) else {
             return fail("no Automatic button in the options row")
         }
         let pinnedStart = arrow.startPoint
-        button.performClick(nil)
+        button.selectedSegment = 0
+        button.sendAction(button.action, to: button.target)
         await pause(0.3)
         check(arrow.connectedStartPin == nil, "Automatic unpinned the start")
         check(hypot(arrow.startPoint.x - pinnedStart.x, arrow.startPoint.y - pinnedStart.y) > 5,

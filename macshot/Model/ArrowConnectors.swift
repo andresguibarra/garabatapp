@@ -237,6 +237,22 @@ enum ArrowConnectors {
             return zone
         }
 
+        /// The spot of the painted edge closest to `q`, from inside or outside
+        /// (inside an ellipse: where the ray from the center through `q` leaves it).
+        func nearestEdge(to q: NSPoint) -> NSPoint {
+            if let p = nearestPoint(to: q, clearance: 0) { return p }
+            guard case .roundedRect(let rect, _) = base else { return exitPoint(toward: q, clearance: 0) }
+            let g = rect.insetBy(dx: -offset, dy: -offset)
+            let l = toLocal(q)
+            let sides: [(CGFloat, NSPoint)] = [
+                (l.x - g.minX, NSPoint(x: g.minX, y: l.y)), (g.maxX - l.x, NSPoint(x: g.maxX, y: l.y)),
+                (l.y - g.minY, NSPoint(x: l.x, y: g.minY)), (g.maxY - l.y, NSPoint(x: l.x, y: g.maxY)),
+            ]
+            let side = sides.min { $0.0 < $1.0 }!.1
+            // A rounded corner: back onto the real edge along the center line.
+            return exitPoint(toward: toWorld(side), clearance: 0)
+        }
+
         /// The point of the base shape closest to `q` (local coordinates), or nil
         /// when `q` is inside it.
         private func nearestOnBase(_ q: NSPoint) -> NSPoint? {
@@ -466,8 +482,7 @@ enum ArrowConnectors {
     /// The pin naming the spot of `shape`'s painted edge nearest to `point`.
     static func pin(on shape: Annotation, at point: NSPoint) -> NSPoint? {
         guard let s = silhouette(of: shape), s.frame.width > 0, s.frame.height > 0 else { return nil }
-        let edge = s.nearestPoint(to: point, clearance: 0) ?? s.exitPoint(toward: point, clearance: 0)
-        let local = s.toLocal(edge)
+        let local = s.toLocal(s.nearestEdge(to: point))
         return NSPoint(x: (local.x - s.frame.midX) / s.frame.width, y: (local.y - s.frame.midY) / s.frame.height)
     }
 
@@ -502,9 +517,9 @@ enum ArrowConnectors {
         min(band, min(s.frame.width, s.frame.height) * 0.3)
     }
 
-    /// Where an end pinned at `pin` goes: on the line from the pinned spot toward
-    /// `aim` (where the arrow comes from), as close to the spot as the arrow's
-    /// paint (cap, tail, head and wings) can get without touching the shape's.
+    /// Where an end pinned at `pin` goes: straight out from the edge at the pinned
+    /// spot, as close as the arrow's paint (cap, tail, head and wings, pointing
+    /// at `aim`, where the arrow comes from) can get without touching the shape's.
     /// When the arrow would have to run through the shape to get there, along the
     /// line from the center through the pin instead.
     static func pinnedAttachPoint(of arrow: Annotation, atStart: Bool, on shape: Annotation,
@@ -529,26 +544,33 @@ enum ArrowConnectors {
         for d in dabs where regions[d.radius + gap] == nil {
             regions[d.radius + gap] = s.region(clearance: d.radius + gap)
         }
-        func clear(_ t: CGFloat) -> Bool {
+        // Out of the edge at the spot (its normal), so the tip stays on it however
+        // shallow the arrow leaves.
+        let probe = NSPoint(x: p.x + outX * 0.05 + ux * 0.01, y: p.y + outY * 0.05 + uy * 0.01)
+        let foot = s.nearestPoint(to: probe, clearance: 0) ?? p
+        var nx = probe.x - foot.x, ny = probe.y - foot.y
+        let nLen = hypot(nx, ny)
+        if nLen < 0.0001 { nx = ux; ny = uy } else { nx /= nLen; ny /= nLen }
+        func clearAt(_ t: CGFloat) -> Bool { clear(at: NSPoint(x: p.x + nx * t, y: p.y + ny * t)) }
+        func clear(at q: NSPoint) -> Bool {
             for d in dabs {
-                let q = CGPoint(x: p.x + ux * (t + d.back) - uy * d.side,
-                                y: p.y + uy * (t + d.back) + ux * d.side)
-                if regions[d.radius + gap]!(q) { return false }
+                let c = CGPoint(x: q.x + ux * d.back - uy * d.side, y: q.y + uy * d.back + ux * d.side)
+                if regions[d.radius + gap]!(c) { return false }
             }
             return true
         }
-        if clear(0) { return p }
+        if clearAt(0) { return p }
         var hi: CGFloat = 1
-        while !clear(hi) {
+        while !clearAt(hi) {
             hi *= 2
-            if hi > distance { return alongCenterLine() }
+            if hi > max(64, distance) { return alongCenterLine() }
         }
         var lo: CGFloat = 0
         for _ in 0..<30 {
             let mid = (lo + hi) / 2
-            if clear(mid) { hi = mid } else { lo = mid }
+            if clearAt(mid) { hi = mid } else { lo = mid }
         }
-        return NSPoint(x: p.x + ux * hi, y: p.y + uy * hi)
+        return NSPoint(x: p.x + nx * hi, y: p.y + ny * hi)
     }
 
     /// Recompute every attached arrow end from its shape. Returns whether anything moved.

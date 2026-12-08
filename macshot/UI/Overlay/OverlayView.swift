@@ -7389,6 +7389,7 @@ class OverlayView: NSView {
                             annotation.controlPoint = newPt
                         }
                     }
+                    if annotation.tool == .arrow { previewConnectorEndpointDrop(annotation) }
                 } else {
                     // Work in bounding-rect space so resize is correct regardless of draw direction
                     let origMinX = min(origStart.x, origEnd.x)
@@ -12124,6 +12125,35 @@ extension OverlayView {
             excluding: Set([other].compactMap { $0 }))
         connectorDropPin = connectorDropTarget.flatMap {
             ArrowConnectors.dropPin(on: $0, at: canvasPoint, band: connectorPinBand)
+        }
+    }
+
+    /// Over a shape, the dragged end shows where releasing puts it (on the border,
+    /// automatic or pinned) instead of following the pointer into the shape.
+    func previewConnectorEndpointDrop(_ arrow: Annotation) {
+        guard let target = connectorDropTarget else { return }
+        let isStart: Bool
+        switch annotationResizeHandle {
+        case .bottomLeft: isStart = true
+        case .topRight: isStart = false
+        default: return
+        }
+        let probe = arrow.clone()
+        func shape(_ id: UUID?) -> Annotation? { id.flatMap { id in annotations.first { $0.connectorID == id } } }
+        if isStart {
+            probe.connectedStartID = target.connectorID
+            probe.connectedStartPin = connectorDropPin
+            ArrowConnectors.update(probe, from: target, to: shape(probe.connectedEndID))
+            arrow.startPoint = probe.startPoint
+        } else {
+            probe.connectedEndID = target.connectorID
+            probe.connectedEndPin = connectorDropPin
+            ArrowConnectors.update(probe, from: shape(probe.connectedStartID), to: target)
+            arrow.endPoint = probe.endPoint
+        }
+        if var anchors = arrow.anchorPoints, anchors.count >= 2 {
+            anchors[isStart ? 0 : anchors.count - 1] = isStart ? arrow.startPoint : arrow.endPoint
+            arrow.anchorPoints = anchors
         }
     }
 
