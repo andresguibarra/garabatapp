@@ -75,6 +75,8 @@ struct CodableAnnotation: Codable {
     var connectorID: String?
     var connectedStartID: String?
     var connectedEndID: String?
+    var connectedStartPin: [CGFloat]?  // [u, v], see Annotation.connectedStartPin
+    var connectedEndPin: [CGFloat]?
 
     init(
         tool: Int, startX: CGFloat, startY: CGFloat, endX: CGFloat, endY: CGFloat,
@@ -156,6 +158,8 @@ struct CodableAnnotation: Codable {
         connectorID = c.decodeOptional(.connectorID)
         connectedStartID = c.decodeOptional(.connectedStartID)
         connectedEndID = c.decodeOptional(.connectedEndID)
+        connectedStartPin = c.decodeOptional(.connectedStartPin)
+        connectedEndPin = c.decodeOptional(.connectedEndPin)
     }
 }
 
@@ -244,6 +248,8 @@ extension Annotation {
         c.connectorID = connectorID.uuidString
         c.connectedStartID = connectedStartID?.uuidString
         c.connectedEndID = connectedEndID?.uuidString
+        c.connectedStartPin = connectedStartPin.map { [$0.x, $0.y] }
+        c.connectedEndPin = connectedEndPin.map { [$0.x, $0.y] }
 
         return c
     }
@@ -350,6 +356,8 @@ extension Annotation {
         if let id = c.connectorID.flatMap(UUID.init(uuidString:)) { ann.connectorID = id }
         ann.connectedStartID = c.connectedStartID.flatMap(UUID.init(uuidString:))
         ann.connectedEndID = c.connectedEndID.flatMap(UUID.init(uuidString:))
+        if ann.connectedStartID != nil { ann.connectedStartPin = c.connectedStartPin.flatMap(ArrowConnectors.validPin) }
+        if ann.connectedEndID != nil { ann.connectedEndPin = c.connectedEndPin.flatMap(ArrowConnectors.validPin) }
         // Legacy captures have seed=0; assign a fresh one so sketchy variation
         // remains deterministic per-load even for old data.
         ann.randomSeed = c.randomSeed != 0 ? c.randomSeed : UInt32.random(in: 1...UInt32.max)

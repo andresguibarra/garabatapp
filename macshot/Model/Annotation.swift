@@ -243,8 +243,14 @@ class Annotation {
     /// Stable identity arrow connectors refer to (see `ArrowConnectors`).
     var connectorID = UUID()
     /// Shape the arrow's start / end is attached to (`connectorID`), nil = free end.
-    var connectedStartID: UUID?
-    var connectedEndID: UUID?
+    /// Changing the shape drops the pin (it named a spot on the old shape).
+    var connectedStartID: UUID? { didSet { if connectedStartID != oldValue { connectedStartPin = nil } } }
+    var connectedEndID: UUID? { didSet { if connectedEndID != oldValue { connectedEndPin = nil } } }
+    /// Fixed spot on the attached shape the end leaves from (`ArrowConnectors.pin`):
+    /// a fraction of the shape's unrotated frame, (0, 0) = center, ±0.5 = its edges.
+    /// nil = automatic, the end slides around the shape toward where the arrow points.
+    var connectedStartPin: NSPoint?
+    var connectedEndPin: NSPoint?
     var hasConnector: Bool { connectedStartID != nil || connectedEndID != nil }
     var rectFillStyle: RectFillStyle = .stroke // rectangle fill mode
     var stampImage: NSImage?          // rendered emoji or loaded picture for stamp tool
@@ -318,6 +324,8 @@ class Annotation {
         c.connectorID = connectorID
         c.connectedStartID = connectedStartID
         c.connectedEndID = connectedEndID
+        c.connectedStartPin = connectedStartPin
+        c.connectedEndPin = connectedEndPin
         c.rectFillStyle = rectFillStyle
         c.stampImage = stampImage
         c.isCaptureStamp = isCaptureStamp
@@ -371,6 +379,8 @@ class Annotation {
         anchorPoints = src.anchorPoints
         connectedStartID = src.connectedStartID
         connectedEndID = src.connectedEndID
+        connectedStartPin = src.connectedStartPin
+        connectedEndPin = src.connectedEndPin
         textDrawRect = src.textDrawRect
         rotation = src.rotation
         censorMode = src.censorMode

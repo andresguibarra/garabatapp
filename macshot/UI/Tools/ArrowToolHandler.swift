@@ -40,6 +40,9 @@ final class ArrowToolHandler: AnnotationToolHandler {
             let target = ArrowConnectors.dropTarget(
                 in: canvas.annotations, at: point, margin: 6, excluding: [startID])
             canvas.connectorDropTarget = target
+            let pin = target.flatMap { ArrowConnectors.dropPin(on: $0, at: point, band: canvas.connectorPinBand) }
+            canvas.connectorDropPin = pin
+            annotation.connectedEndPin = pin
             if let target, let snapped = ArrowConnectors.borderPoint(
                 of: target, toward: source.flatMap { ArrowConnectors.center(of: $0) } ?? annotation.startPoint) {
                 annotation.endPoint = snapped
@@ -54,10 +57,15 @@ final class ArrowToolHandler: AnnotationToolHandler {
 
     func finish(canvas: AnnotationCanvas) {
         let dropTarget = canvas.connectorDropTarget
+        let pin = canvas.connectorDropPin
         canvas.connectorDropTarget = nil
+        canvas.connectorDropPin = nil
         guard let annotation = canvas.activeAnnotation else { return }
         if annotation.connectedStartID != nil, let target = dropTarget {
             annotation.connectedEndID = target.connectorID
+            annotation.connectedEndPin = pin
+        } else {
+            annotation.connectedEndPin = nil
         }
         let dx = abs(annotation.endPoint.x - annotation.startPoint.x)
         let dy = abs(annotation.endPoint.y - annotation.startPoint.y)

@@ -78,6 +78,8 @@ final class AnnotationPersistenceTests: XCTestCase {
         "connectorID": .persisted,
         "connectedStartID": .persisted,
         "connectedEndID": .persisted,
+        "connectedStartPin": .persisted,
+        "connectedEndPin": .persisted,
         // Intentionally not copied
         "sourceImage": .transient,        // drawing-time reference, cleared after bake
         "sourceImageBounds": .transient,  // paired with sourceImage
@@ -149,6 +151,8 @@ final class AnnotationPersistenceTests: XCTestCase {
         ann.connectorID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
         ann.connectedStartID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000002")
         ann.connectedEndID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000003")
+        ann.connectedStartPin = NSPoint(x: -0.25, y: 0.5)
+        ann.connectedEndPin = NSPoint(x: 0.5, y: 0.125)
         // Transient fields set too, to prove they're dropped on purpose.
         ann.sourceImage = ImageProbe.solidImage()
         ann.sourceImageBounds = NSRect(x: 1, y: 2, width: 3, height: 4)

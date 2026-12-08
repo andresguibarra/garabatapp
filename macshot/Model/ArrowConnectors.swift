@@ -194,19 +194,63 @@ enum ArrowConnectors {
         var offset: CGFloat = 0
         var rotation: CGFloat = 0
         var pivot: NSPoint = .zero
+        /// The shape's own unrotated frame (its rect, text box or circle), which
+        /// pins are measured against so they don't move when the stroke changes.
+        var frame: CGRect = .zero
 
-        private func toLocal(_ p: NSPoint) -> NSPoint {
+        func toLocal(_ p: NSPoint) -> NSPoint {
             guard rotation != 0 else { return p }
             let dx = p.x - pivot.x, dy = p.y - pivot.y
             let c = cos(-rotation), s = sin(-rotation)
             return NSPoint(x: pivot.x + dx * c - dy * s, y: pivot.y + dx * s + dy * c)
         }
 
-        private func toWorld(_ p: NSPoint) -> NSPoint {
+        func toWorld(_ p: NSPoint) -> NSPoint {
             guard rotation != 0 else { return p }
             let dx = p.x - pivot.x, dy = p.y - pivot.y
             let c = cos(rotation), s = sin(rotation)
             return NSPoint(x: pivot.x + dx * c - dy * s, y: pivot.y + dx * s + dy * c)
+        }
+
+        /// The part of the painted area at least `depth` in from its edge (nil when
+        /// the shape is too thin for any): dropping an arrow end there is automatic.
+        func innerZone(depth: CGFloat) -> CGPath? {
+            let inset = depth - offset
+            var zone: CGPath
+            switch base {
+            case .roundedRect(let rect, let radius):
+                let r = rect.insetBy(dx: inset, dy: inset)
+                guard r.width > 0.5, r.height > 0.5 else { return nil }
+                let rr = max(0, min(radius - inset, r.width / 2, r.height / 2))
+                zone = rr > 0 ? CGPath(roundedRect: r, cornerWidth: rr, cornerHeight: rr, transform: nil)
+                              : CGPath(rect: r, transform: nil)
+            case .ellipse(let rect):
+                let r = rect.insetBy(dx: inset, dy: inset)
+                guard r.width > 0.5, r.height > 0.5 else { return nil }
+                zone = CGPath(ellipseIn: r, transform: nil)
+            }
+            if rotation != 0 {
+                var t = CGAffineTransform(translationX: pivot.x, y: pivot.y)
+                    .rotated(by: rotation).translatedBy(x: -pivot.x, y: -pivot.y)
+                zone = zone.copy(using: &t) ?? zone
+            }
+            return zone
+        }
+
+        /// The spot of the painted edge closest to `q`, from inside or outside
+        /// (inside an ellipse: where the ray from the center through `q` leaves it).
+        func nearestEdge(to q: NSPoint) -> NSPoint {
+            if let p = nearestPoint(to: q, clearance: 0) { return p }
+            guard case .roundedRect(let rect, _) = base else { return exitPoint(toward: q, clearance: 0) }
+            let g = rect.insetBy(dx: -offset, dy: -offset)
+            let l = toLocal(q)
+            let sides: [(CGFloat, NSPoint)] = [
+                (l.x - g.minX, NSPoint(x: g.minX, y: l.y)), (g.maxX - l.x, NSPoint(x: g.maxX, y: l.y)),
+                (l.y - g.minY, NSPoint(x: l.x, y: g.minY)), (g.maxY - l.y, NSPoint(x: l.x, y: g.maxY)),
+            ]
+            let side = sides.min { $0.0 < $1.0 }!.1
+            // A rounded corner: back onto the real edge along the center line.
+            return exitPoint(toward: toWorld(side), clearance: 0)
         }
 
         /// The point of the base shape closest to `q` (local coordinates), or nil
@@ -365,6 +409,10 @@ enum ArrowConnectors {
             center = center.applying(t)
         }
         var result = Silhouette(path: path, stroke: stroke, center: center, join: join)
+        switch base {
+        case .ellipse(let r): result.frame = r
+        case .roundedRect(let r, _): result.frame = a.tool == .text ? r : a.boundingRect
+        }
         result.base = base
         result.offset = offset
         if a.rotation != 0 && a.supportsRotation {
@@ -423,6 +471,108 @@ enum ArrowConnectors {
         }
     }
 
+    // MARK: Fixed points
+
+    /// A pin read from a file, if it is a sane fraction of the shape.
+    static func validPin(_ values: [CGFloat]) -> NSPoint? {
+        guard values.count == 2, values.allSatisfy({ $0.isFinite && abs($0) <= 2 }) else { return nil }
+        return NSPoint(x: values[0], y: values[1])
+    }
+
+    /// The pin naming the spot of `shape`'s painted edge nearest to `point`.
+    static func pin(on shape: Annotation, at point: NSPoint) -> NSPoint? {
+        guard let s = silhouette(of: shape), s.frame.width > 0, s.frame.height > 0 else { return nil }
+        let local = s.toLocal(s.nearestEdge(to: point))
+        return NSPoint(x: (local.x - s.frame.midX) / s.frame.width, y: (local.y - s.frame.midY) / s.frame.height)
+    }
+
+    /// Where `pin` is on `shape` now: the spot of its painted edge on the ray from
+    /// its center through the pinned fraction of its frame (moved, resized and
+    /// rotated with it).
+    static func pinPoint(on shape: Annotation, pin: NSPoint) -> NSPoint? {
+        guard let s = silhouette(of: shape) else { return nil }
+        let local = NSPoint(x: s.frame.midX + pin.x * s.frame.width, y: s.frame.midY + pin.y * s.frame.height)
+        let p = s.toWorld(local)
+        guard hypot(p.x - s.center.x, p.y - s.center.y) > 0.0001 else { return s.center }
+        return s.exitPoint(toward: p, clearance: 0)
+    }
+
+    /// Releasing an arrow end at `point` over `shape`: on its border (within
+    /// `band`) pins it there, well inside leaves it automatic (nil).
+    static func dropPin(on shape: Annotation, at point: NSPoint, band: CGFloat) -> NSPoint? {
+        guard let s = silhouette(of: shape) else { return nil }
+        if let zone = s.innerZone(depth: pinBand(of: s, band: band)), zone.contains(point) { return nil }
+        return pin(on: shape, at: point)
+    }
+
+    /// The inner area of `shape` that means "automatic" when an end is dropped there.
+    static func automaticZone(of shape: Annotation, band: CGFloat) -> CGPath? {
+        guard let s = silhouette(of: shape) else { return nil }
+        return s.innerZone(depth: pinBand(of: s, band: band))
+    }
+
+    /// Small shapes keep a usable automatic center: the border band is at most
+    /// 30% of the shape's smaller side.
+    private static func pinBand(of s: Silhouette, band: CGFloat) -> CGFloat {
+        min(band, min(s.frame.width, s.frame.height) * 0.3)
+    }
+
+    /// Where an end pinned at `pin` goes: straight out from the edge at the pinned
+    /// spot, as close as the arrow's paint (cap, tail, head and wings, pointing
+    /// at `aim`, where the arrow comes from) can get without touching the shape's.
+    /// When the arrow would have to run through the shape to get there, along the
+    /// line from the center through the pin instead.
+    static func pinnedAttachPoint(of arrow: Annotation, atStart: Bool, on shape: Annotation,
+                                  pin: NSPoint, toward aim: NSPoint) -> NSPoint? {
+        guard let s = silhouette(of: shape), let p = pinPoint(on: shape, pin: pin) else { return nil }
+        var ux = aim.x - p.x, uy = aim.y - p.y
+        let distance = hypot(ux, uy)
+        let outX = p.x - s.center.x, outY = p.y - s.center.y
+        func alongCenterLine() -> NSPoint? {
+            let far = NSPoint(x: s.center.x + outX * 1000, y: s.center.y + outY * 1000)
+            return attachPoint(of: arrow, atStart: atStart, on: shape, toward: far)
+        }
+        guard distance > 0.5 else { return alongCenterLine() }
+        ux /= distance; uy /= distance
+        // Heading into the shape from the spot: the arrow would cross it.
+        let step = min(2, distance)
+        guard !s.contains(NSPoint(x: p.x + ux * step, y: p.y + uy * step), clearance: 0) else {
+            return alongCenterLine()
+        }
+        let dabs = endPaint(of: arrow, atStart: atStart, length: distance)
+        var regions: [CGFloat: (CGPoint) -> Bool] = [:]
+        for d in dabs where regions[d.radius + gap] == nil {
+            regions[d.radius + gap] = s.region(clearance: d.radius + gap)
+        }
+        // Out of the edge at the spot (its normal), so the tip stays on it however
+        // shallow the arrow leaves.
+        let probe = NSPoint(x: p.x + outX * 0.05 + ux * 0.01, y: p.y + outY * 0.05 + uy * 0.01)
+        let foot = s.nearestPoint(to: probe, clearance: 0) ?? p
+        var nx = probe.x - foot.x, ny = probe.y - foot.y
+        let nLen = hypot(nx, ny)
+        if nLen < 0.0001 { nx = ux; ny = uy } else { nx /= nLen; ny /= nLen }
+        func clearAt(_ t: CGFloat) -> Bool { clear(at: NSPoint(x: p.x + nx * t, y: p.y + ny * t)) }
+        func clear(at q: NSPoint) -> Bool {
+            for d in dabs {
+                let c = CGPoint(x: q.x + ux * d.back - uy * d.side, y: q.y + uy * d.back + ux * d.side)
+                if regions[d.radius + gap]!(c) { return false }
+            }
+            return true
+        }
+        if clearAt(0) { return p }
+        var hi: CGFloat = 1
+        while !clearAt(hi) {
+            hi *= 2
+            if hi > max(64, distance) { return alongCenterLine() }
+        }
+        var lo: CGFloat = 0
+        for _ in 0..<30 {
+            let mid = (lo + hi) / 2
+            if clearAt(mid) { hi = mid } else { lo = mid }
+        }
+        return NSPoint(x: p.x + nx * hi, y: p.y + ny * hi)
+    }
+
     /// Recompute every attached arrow end from its shape. Returns whether anything moved.
     @discardableResult
     static func resolve(_ annotations: [Annotation]) -> Bool {
@@ -447,15 +597,35 @@ enum ArrowConnectors {
         let anchors = arrow.anchorPoints ?? []
         let multi = anchors.count >= 3
         // What each end points at: the other shape, else the nearest bend, else the other end.
-        let startAim = to.flatMap { center(of: $0) }
+        // A pinned end is aimed at its pinned spot, a free one at the shape's center.
+        let startPin = from == nil ? nil : arrow.connectedStartPin
+        let endPin = to == nil ? nil : arrow.connectedEndPin
+        func spot(_ shape: Annotation, _ pin: NSPoint?) -> NSPoint? {
+            pin.flatMap { pinPoint(on: shape, pin: $0) } ?? center(of: shape)
+        }
+        let startAim = to.flatMap { spot($0, endPin) }
             ?? (multi ? anchors[1] : arrow.controlPoint ?? arrow.endPoint)
-        let endAim = from.flatMap { center(of: $0) }
+        let endAim = from.flatMap { spot($0, startPin) }
             ?? (multi ? anchors[anchors.count - 2] : arrow.controlPoint ?? arrow.startPoint)
-        let startFit = from.flatMap { attach(arrow, atStart: true, on: $0, toward: startAim) }
-        let endFit = to.flatMap { attach(arrow, atStart: false, on: $0, toward: endAim) }
+        func fit(_ shape: Annotation, atStart: Bool, pin: NSPoint?, aim: NSPoint) -> (point: NSPoint, onCenterLine: Bool)? {
+            if let pin {
+                return pinnedAttachPoint(of: arrow, atStart: atStart, on: shape, pin: pin, toward: aim)
+                    .map { ($0, true) }
+            }
+            return attach(arrow, atStart: atStart, on: shape, toward: aim)
+        }
+        let startFit = from.flatMap { fit($0, atStart: true, pin: startPin, aim: startAim) }
+        let endFit = to.flatMap { fit($0, atStart: false, pin: endPin, aim: endAim) }
         var newStart = startFit?.point ?? arrow.startPoint
         var newEnd = endFit?.point ?? arrow.endPoint
-        if let from, let to, !multi, arrow.controlPoint == nil,
+        if let from, let to, !multi, arrow.controlPoint == nil, (startPin == nil) != (endPin == nil) {
+            // One end pinned: it points along the real line, at the other end's tip.
+            if let startPin {
+                newStart = pinnedAttachPoint(of: arrow, atStart: true, on: from, pin: startPin, toward: newEnd) ?? newStart
+            } else if let endPin {
+                newEnd = pinnedAttachPoint(of: arrow, atStart: false, on: to, pin: endPin, toward: newStart) ?? newEnd
+            }
+        } else if let from, let to, !multi, arrow.controlPoint == nil, startPin == nil, endPin == nil,
            startFit?.onCenterLine == false || endFit?.onCenterLine == false {
             // Center to center was too shallow for one end: each tip aims at the
             // other tip instead, so the head points along the real line. A few
@@ -503,8 +673,12 @@ enum ArrowConnectors {
             c.connectorID = fresh
         }
         for c in copies {
+            // A pin follows its end onto the copied shape (setting the ID drops it).
+            let pins = (c.connectedStartPin, c.connectedEndPin)
             c.connectedStartID = c.connectedStartID.flatMap { map[$0] }
             c.connectedEndID = c.connectedEndID.flatMap { map[$0] }
+            if c.connectedStartID != nil { c.connectedStartPin = pins.0 }
+            if c.connectedEndID != nil { c.connectedEndPin = pins.1 }
         }
     }
 }
